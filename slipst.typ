@@ -7,6 +7,7 @@
 }
 #let up(label, offset: 0, dy: 0) = metadata((slipst-action: (up: label, offset: offset, dy: dy)))
 #let alter(num) = metadata((slipst-action: (alter: num)))
+#let unnumbered = metadata((slipst-action: (screen-numbering: false)))
 
 #let preview-mode = state("preview-mode", false)
 #let slipst-counter = counter("slipst")
@@ -50,17 +51,42 @@
   slips
 }
 
-#let _slip(slip, width: auto, show-fn: it => it) = context {
-  let slip-idx = slipst-counter.get().first()
-  let attrs = (class: "slip", data-slip: str(slip-idx))
-
-  let actions = slip
+#let _slip-actions(slip) = {
+  slip
     .filter(it => it.func() == metadata)
     .map(it => it.value)
     .filter(it => type(it) == dictionary)
     .map(it => it.at("slipst-action", default: none))
     .filter(it => type(it) == dictionary)
-  let up = actions.rev().find(it => it.at("up", default: none) != none)
+}
+
+#let _slip-up-action(slip) = {
+  _slip-actions(slip).rev().find(it => it.at("up", default: none) != none)
+}
+
+#let _slip-numbered(slip) = {
+  let action = _slip-actions(slip).rev().find(it => it.at("screen-numbering", default: none) != none)
+  if type(action) == dictionary {
+    action.at("screen-numbering")
+  } else {
+    true
+  }
+}
+
+#let _screen-start-indices(slips) = {
+  range(slips.len()).filter(i => i == 0 or type(_slip-up-action(slips.at(i))) == dictionary)
+}
+
+#let _slip(slip, width: auto, show-fn: it => it) = context {
+  let slip-idx = slipst-counter.get().first()
+  let attrs = (class: "slip", data-slip: str(slip-idx))
+
+  let actions = _slip-actions(slip)
+  let up = _slip-up-action(slip)
+  if not _slip-numbered(slip) {
+    attrs.insert("data-screen-numbering", "false")
+  }
+
   let alter = actions.rev().find(it => it.at("alter", default: none) != none)
   let alter-num = if type(alter) == dictionary {
     alter.at("alter", default: 1)
@@ -127,6 +153,15 @@
   counter("slipst").update(1)
 
   fmap(body, it => context {
+    let slips = _cut(it)
+    let screen-count = _screen-start-indices(slips)
+      .filter(i => _slip-numbered(slips.at(i)))
+      .len()
+    let first-screen-numbered = if slips.len() > 0 {
+      _slip-numbered(slips.first())
+    } else {
+      true
+    }
     let spacing = if spacing == auto {
       par.spacing
     } else {
@@ -144,14 +179,27 @@
         html.style(read("slipst.css"))
         html.script(read("slipst.js"), type: "module")
       })
-      html.body(html.main(html.div(
-        id: "container",
-        {
-          for slip in _cut(it) {
-            _slip(slip, width: width, show-fn: show-fn)
-          }
-        },
-      )))
+      html.body(html.main({
+        html.div(
+          id: "container",
+          {
+            for slip in slips {
+              _slip(slip, width: width, show-fn: show-fn)
+            }
+          },
+        )
+        html.elem(
+          "div",
+          attrs: (
+            id: "screen-counter",
+            "aria-label": "Screen counter",
+            "data-screen-count": str(screen-count),
+          ),
+          if first-screen-numbered and screen-count > 0 {
+            [1 / #screen-count]
+          },
+        )
+      }))
     })
   })
 }

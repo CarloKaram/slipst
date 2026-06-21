@@ -102,6 +102,14 @@ For dynamic selections, `#up` can also accept a function that returns a selector
 #up(() => here(), offset: -1)
 ```
 
+Use `#unnumbered` at the start of a screen to hide the screen counter for that
+screen and exclude it from the screen count.
+
+```typst
+#unnumbered
+= Title
+```
+
 ### Replacing Animations
 
 Refer to the [advanced guide](https://slipst.wybxc.cc/advanced.html).

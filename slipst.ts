@@ -59,6 +59,48 @@ const maxSlip = Array.from(document.querySelectorAll(".slip"))
     return attr !== null ? parseInt(attr, 10) : 0;
   })
   .reduce((a, b) => Math.max(a, b), 0);
+const screenCounter = document.getElementById("screen-counter");
+const screenCountAttr = screenCounter?.getAttribute("data-screen-count");
+const hasScreenCountAttr =
+  screenCountAttr !== undefined && screenCountAttr !== null;
+const maxScreenFromAttr = hasScreenCountAttr
+  ? parseInt(screenCountAttr, 10)
+  : Number.NaN;
+const numberedAttr = "data-screen-numbering";
+const screenStarts = Array.from(
+  new Set(
+    [
+      1,
+      ...Array.from(document.querySelectorAll(".slip[data-slip-up]")).map(
+        (slip) => {
+          const attr = slip.getAttribute("data-slip");
+          return attr !== null ? parseInt(attr, 10) : 0;
+        },
+      ),
+    ].filter((slipIndex) => !isNaN(slipIndex) && slipIndex > 0),
+  ),
+).sort((a, b) => a - b);
+const screens = screenStarts.map((start, index) => {
+  const slip = document.querySelector(`[data-slip="${start}"]`);
+  const numbered =
+    !(slip instanceof HTMLElement) ||
+    slip.getAttribute(numberedAttr) !== "false";
+  return {
+    start,
+    end: screenStarts[index + 1] ?? Number.POSITIVE_INFINITY,
+    numbered,
+  };
+});
+const numberedScreens = screens.filter((screen) => screen.numbered);
+const maxScreen =
+  !isNaN(maxScreenFromAttr) && maxScreenFromAttr >= 0
+    ? maxScreenFromAttr
+    : numberedScreens.length;
+const screenIndexByStart = new Map(
+  numberedScreens.map((screen, index) => [screen.start, index + 1] as const),
+);
+const findScreen = (slipIndex: number) =>
+  screens.findLast((screen) => screen.start <= slipIndex);
 
 /**
  * Map from slip index to number of alters.
@@ -155,6 +197,20 @@ effect(() => {
       }
     }
   });
+});
+
+effect(() => {
+  if (screenCounter) {
+    const screen = findScreen(currentSlip.value);
+    if (screen === undefined || !screen.numbered || maxScreen === 0) {
+      screenCounter.hidden = true;
+      return;
+    }
+
+    const currentScreen = screenIndexByStart.get(screen.start) ?? 1;
+    screenCounter.hidden = false;
+    screenCounter.textContent = `${currentScreen} / ${maxScreen}`;
+  }
 });
 
 const layoutEffect = () => {
