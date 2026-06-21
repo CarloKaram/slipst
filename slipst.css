@@ -84,9 +84,44 @@ main {
 }
 
 .slip {
+  position: relative;
   width: 100%;
 
   opacity: 0;
   mix-blend-mode: plus-lighter;
   transition: opacity var(--transition-duration) ease-in-out;
+}
+
+.slip-video-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.slip-video-box,
+.slip-video-host {
+  position: absolute;
+  display: block;
+  box-sizing: border-box;
+  overflow: hidden;
+  background: var(--slip-video-background, transparent);
+  border-radius: var(--slip-video-radius, 0);
+  pointer-events: none;
+}
+
+.slip-video-slot {
+  visibility: hidden;
+}
+
+.slip-video-host {
+  opacity: 0;
+}
+
+.slip-video-host video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: var(--slip-video-fit, contain);
+  background: transparent;
 }

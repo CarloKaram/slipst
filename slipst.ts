@@ -23,9 +23,9 @@ function parseHash() {
     slip = 1;
   }
 
-  let alter = parseInt(hashGroups?.alter ?? "0", 10);
-  if (isNaN(alter) || alter < 0) {
-    alter = 0;
+  let alter = parseInt(hashGroups?.alter ?? "1", 10);
+  if (isNaN(alter) || alter < 1) {
+    alter = 1;
   }
 
   return { slip, alter };
@@ -102,6 +102,19 @@ const screenIndexByStart = new Map(
 const findScreen = (slipIndex: number) =>
   screens.findLast((screen) => screen.start <= slipIndex);
 
+function parseIntAttr(element: Element, attr: string, fallback: number) {
+  const value = element.getAttribute(attr);
+  if (value === null) {
+    return fallback;
+  }
+  const parsed = parseInt(value, 10);
+  return isNaN(parsed) ? fallback : parsed;
+}
+
+function currentAlterIndex() {
+  return currentSlipAlter.value > 0 ? currentSlipAlter.value : 1;
+}
+
 /**
  * Map from slip index to number of alters.
  */
@@ -156,6 +169,15 @@ if (main) {
   anyTouch.on("swiperight", previousSlip);
   anyTouch.on("swipedown", previousSlip);
 }
+const containerElement = document.getElementById("container");
+const videoLayer =
+  containerElement instanceof HTMLElement
+    ? document.createElement("div")
+    : undefined;
+if (videoLayer !== undefined) {
+  videoLayer.className = "slip-video-layer";
+  containerElement?.append(videoLayer);
+}
 document.addEventListener("keydown", (event) => {
   if (
     ["ArrowRight", "ArrowDown", "PageDown", " ", "Enter"].includes(event.key)
@@ -167,6 +189,220 @@ document.addEventListener("keydown", (event) => {
     previousSlip();
   }
 });
+
+function isActiveSlipAlter(slip: HTMLElement) {
+  return (
+    parseIntAttr(slip, "data-slip", 0) === currentSlip.value &&
+    parseIntAttr(slip, "data-slip-alter-idx", 1) === currentAlterIndex()
+  );
+}
+
+function findVideoMarker(slip: HTMLElement, markerColor: string) {
+  const svg = slip.querySelector("svg");
+  if (!(svg instanceof SVGElement)) {
+    return undefined;
+  }
+
+  const marker = markerColor.trim().toLowerCase();
+  return Array.from(svg.querySelectorAll("*")).find((element) => {
+    if (!(element instanceof SVGGraphicsElement)) {
+      return false;
+    }
+
+    const fill = element.getAttribute("fill")?.trim().toLowerCase();
+    const stroke = element.getAttribute("stroke")?.trim().toLowerCase();
+    if (fill === marker || stroke === marker) {
+      return true;
+    }
+
+    const style = window.getComputedStyle(element);
+    return (
+      style.fill.trim().toLowerCase() === marker ||
+      style.stroke.trim().toLowerCase() === marker
+    );
+  }) as SVGGraphicsElement | undefined;
+}
+
+type SlipVideo = {
+  host: HTMLElement;
+  video: HTMLVideoElement;
+};
+
+const videosByKey = new Map<string, SlipVideo>();
+const startedVideoKeys = new Set<string>();
+
+function videoGroupKey(box: HTMLElement, video?: HTMLVideoElement) {
+  const name = box.getAttribute("data-slip-video");
+  if (name !== null && name !== "") {
+    return name;
+  }
+
+  return (
+    video?.currentSrc ||
+    video?.querySelector("source")?.getAttribute("src") ||
+    undefined
+  );
+}
+
+function hideVideoHost(video: SlipVideo) {
+  video.host.style.opacity = "0";
+  video.host.style.pointerEvents = "none";
+}
+
+function copyVideoBoxStyle(host: HTMLElement, box: HTMLElement) {
+  const style = box.getAttribute("style") ?? "";
+  if (host.dataset.slipVideoStyle !== style) {
+    host.style.cssText = style;
+    host.dataset.slipVideoStyle = style;
+  }
+}
+
+function positionVideos() {
+  if (videoLayer === undefined) {
+    return;
+  }
+
+  const activeVideoKeys = new Set<string>();
+  const layerRect = videoLayer.getBoundingClientRect();
+
+  document.querySelectorAll(".slip-video-box").forEach((box) => {
+    if (!(box instanceof HTMLElement)) {
+      return;
+    }
+
+    box.classList.add("slip-video-slot");
+    box.style.pointerEvents = "none";
+
+    const slip = box.closest(".slip");
+    if (!(slip instanceof HTMLElement)) {
+      return;
+    }
+
+    const markerColor = box.getAttribute("data-slip-video-marker");
+    if (markerColor === null) {
+      return;
+    }
+
+    const marker = findVideoMarker(slip, markerColor);
+    if (marker === undefined) {
+      return;
+    }
+
+    const markerRect = marker.getBoundingClientRect();
+    if (markerRect.width === 0 || markerRect.height === 0) {
+      return;
+    }
+
+    marker.style.opacity = "0";
+
+    if (!isActiveSlipAlter(slip)) {
+      return;
+    }
+
+    const key = videoGroupKey(box);
+    const video = key === undefined ? undefined : videosByKey.get(key);
+    if (key === undefined || video === undefined || activeVideoKeys.has(key)) {
+      return;
+    }
+
+    activeVideoKeys.add(key);
+    copyVideoBoxStyle(video.host, box);
+    video.host.style.left = `${markerRect.left - layerRect.left}px`;
+    video.host.style.top = `${markerRect.top - layerRect.top}px`;
+    video.host.style.width = `${markerRect.width}px`;
+    video.host.style.height = `${markerRect.height}px`;
+    video.host.style.opacity = "1";
+    video.host.style.pointerEvents = "auto";
+  });
+
+  videosByKey.forEach((video, key) => {
+    if (!activeVideoKeys.has(key)) {
+      hideVideoHost(video);
+    }
+  });
+}
+
+function setupVideoElements() {
+  if (videoLayer === undefined) {
+    return;
+  }
+
+  document.querySelectorAll(".slip-video-box").forEach((box) => {
+    if (!(box instanceof HTMLElement)) {
+      return;
+    }
+
+    box.classList.add("slip-video-slot");
+    box.setAttribute("aria-hidden", "true");
+
+    const video = box.querySelector("video");
+    if (!(video instanceof HTMLVideoElement)) {
+      return;
+    }
+
+    const key = videoGroupKey(box, video);
+    if (key === undefined) {
+      return;
+    }
+
+    const sharedVideo = videosByKey.get(key)?.video;
+    if (sharedVideo === undefined) {
+      const host = document.createElement("div");
+      host.className = "slip-video-host";
+      host.dataset.slipVideo = key;
+      host.append(video);
+      hideVideoHost({ host, video });
+      stopDeckNavigation(host);
+      videosByKey.set(key, { host, video });
+      videoLayer.append(host);
+      video.addEventListener("loadedmetadata", positionVideos);
+    } else if (sharedVideo !== video) {
+      video.remove();
+    }
+  });
+}
+
+function syncVideos() {
+  document.querySelectorAll(".slip-video-box").forEach((box) => {
+    if (!(box instanceof HTMLElement)) {
+      return;
+    }
+
+    const slip = box.closest(".slip");
+    if (!(slip instanceof HTMLElement)) {
+      return;
+    }
+
+    const key = videoGroupKey(box);
+    const video = key === undefined ? undefined : videosByKey.get(key);
+    if (key === undefined || video === undefined) {
+      return;
+    }
+
+    const active = isActiveSlipAlter(slip);
+
+    if (!active) {
+      return;
+    }
+
+    const shouldAutoplay =
+      box.getAttribute("data-slip-video-autoplay") === "true";
+    if (shouldAutoplay && !startedVideoKeys.has(key)) {
+      startedVideoKeys.add(key);
+      video.video.dataset.slipVideoStarted = "true";
+      void video.video.play().catch(() => {});
+    }
+  });
+}
+
+function stopDeckNavigation(element: Element) {
+  element.addEventListener("click", (event) => event.stopPropagation());
+  element.addEventListener("pointerdown", (event) => event.stopPropagation());
+  element.addEventListener("wheel", (event) => event.stopPropagation());
+}
+
+document.querySelectorAll(".slip-video-box").forEach(stopDeckNavigation);
+setupVideoElements();
 
 effect(() => {
   document.querySelectorAll(".slip").forEach((slip) => {
@@ -197,6 +433,8 @@ effect(() => {
       }
     }
   });
+  positionVideos();
+  syncVideos();
 });
 
 effect(() => {
@@ -213,27 +451,64 @@ effect(() => {
   }
 });
 
-const layoutEffect = () => {
-  // Find the nearest slip with a "data-slip-up" attribute, starting from the current slip and going upwards.
-  let up = document
-    .querySelector(`[data-slip="${currentSlip.value}"]`)
-    ?.getAttribute("data-slip-up");
-  let dy = document
-    .querySelector(`[data-slip="${currentSlip.value}"]`)
-    ?.getAttribute("data-slip-dy");
+type SlipUp = {
+  up: string;
+  dy: string | null;
+};
 
-  for (let i = currentSlip.value - 1; i > 0; i--) {
-    if (isNotNil(up)) break;
-    up = document
-      .querySelector(`[data-slip="${i}"]`)
-      ?.getAttribute("data-slip-up");
-    dy = document
-      .querySelector(`[data-slip="${i}"]`)
-      ?.getAttribute("data-slip-dy");
+function slipElementForLayout(slipIndex: number) {
+  const alterIndex =
+    slipIndex === currentSlip.value
+      ? currentAlterIndex()
+      : (slipAlters.get(slipIndex) ?? 1);
+  const slip = document.querySelector(
+    `[data-slip="${slipIndex}"][data-slip-alter-idx="${alterIndex}"]`,
+  );
+  if (slip instanceof HTMLElement) {
+    return slip;
   }
 
-  if (isNotNil(up)) {
-    const anchors = document.querySelectorAll(`[data-slip="${up}"]`);
+  const fallback = document.querySelector(`[data-slip="${slipIndex}"]`);
+  return fallback instanceof HTMLElement ? fallback : undefined;
+}
+
+function upFromElement(element: Element): SlipUp | undefined {
+  const up = element.getAttribute("data-slip-up");
+  if (up === null) {
+    return undefined;
+  }
+
+  return {
+    up,
+    dy: element.getAttribute("data-slip-dy"),
+  };
+}
+
+function upForSlip(slipIndex: number): SlipUp | undefined {
+  const slip = slipElementForLayout(slipIndex);
+  if (slip === undefined) {
+    return undefined;
+  }
+
+  const action = slip.querySelector(".slip-action[data-slip-up]");
+  if (action instanceof HTMLElement) {
+    return upFromElement(action);
+  }
+
+  return upFromElement(slip);
+}
+
+const layoutEffect = () => {
+  // Find the nearest slip with a "data-slip-up" attribute, starting from the current slip and going upwards.
+  let currentUp = upForSlip(currentSlip.value);
+
+  for (let i = currentSlip.value - 1; i > 0; i--) {
+    if (currentUp !== undefined) break;
+    currentUp = upForSlip(i);
+  }
+
+  if (currentUp !== undefined) {
+    const anchors = document.querySelectorAll(`[data-slip="${currentUp.up}"]`);
     const anchor = Array.from(anchors)
       .filter((anchor) => anchor instanceof HTMLElement)
       .filter(
@@ -241,8 +516,8 @@ const layoutEffect = () => {
       )[0];
     const container = document.getElementById("container");
     if (anchor instanceof HTMLElement && container instanceof HTMLElement) {
-      if (isNotNil(dy)) {
-        const dyValue = parseFloat(dy);
+      if (isNotNil(currentUp.dy)) {
+        const dyValue = parseFloat(currentUp.dy);
         container.style.top = `calc(${-anchor.offsetTop}px - ${dyValue} * var(--slip-1cm))`;
       } else {
         container.style.top = `${-anchor.offsetTop}px`;
@@ -255,16 +530,30 @@ const layoutEffect = () => {
     }
   }
 };
-effect(layoutEffect);
+effect(() => {
+  layoutEffect();
+  positionVideos();
+});
 if (document.defaultView) {
   document.defaultView.addEventListener("resize", () => {
     document.documentElement.style.setProperty("--transition-duration", "0s");
     layoutEffect();
+    positionVideos();
     setTimeout(() => {
       document.documentElement.style.setProperty(
         "--transition-duration",
         "0.5s",
       );
+      positionVideos();
     }, 1);
   });
 }
+window.addEventListener("load", () => {
+  positionVideos();
+  syncVideos();
+});
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) {
+    syncVideos();
+  }
+});
